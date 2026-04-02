@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>Consolidador de Glosas - Auditoria</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; background-color: #f4f4f9; }
+        .container { max-width: 1350px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        input[type="file"] { margin-bottom: 20px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
+        th, td { border: 1px solid #ddd; padding: 6px; text-align: left; }
+        th { background-color: #0056b3; color: white; }
+        button { background-color: #0056b3; color: white; border: none; padding: 8px 12px; cursor: pointer; border-radius: 4px; font-weight: bold; margin: 2px; font-size: 12px; }
+        button:hover { background-color: #004494; }
+        .btn-copiar { background-color: #28a745; }
+        .btn-copiar:hover { background-color: #218838; }
+        .btn-reiniciar { background-color: #dc3545; margin-bottom: 20px;}
+        .btn-reiniciar:hover { background-color: #c82333; }
+        #painelAcoes { display: none; margin-bottom: 15px; padding: 15px; background-color: #e9ecef; border-radius: 5px;}
+        
+        .painel-topo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        .totalizador { font-size: 24px; font-weight: bold; color: #dc3545; border: 2px solid #dc3545; padding: 10px; border-radius: 5px; background-color: #fff8f8; display: none; }
+        .info-arquivo { font-size: 14px; color: #555; background: #e9ecef; padding: 10px; border-radius: 5px; display: none; border: 1px solid #ccc; }
+        
+        #mensagemTela { margin-top: 10px; font-weight: bold; font-size: 14px; min-height: 20px; color: #dc3545; }
+        .erro-validacao { color: #dc3545; font-weight: bold; }
+        .sucesso-validacao { color: #28a745; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Gerador de Indicadores de Glosa (Validação Completa)</h2>
+    <input type="file" id="fileInput" multiple accept=".csv, .xlsx, .xls">
+    <button onclick="reiniciar()" id="btnReiniciar" class="btn-reiniciar" style="display:none;">Limpar e Reiniciar</button>
+    
+    <div id="status">Aguardando arquivos...</div>
+
+    <div class="painel-topo">
+        <div id="painelTotal" class="totalizador">
+            Soma Total de Glosas: <span id="valorTotalGlosaTopo">R$ 0,00</span>
+        </div>
+        <div id="painelInfoData" class="info-arquivo">
+            <strong>Última atualização da base:</strong><br>
+            <span id="dataAtualizacaoBase">-</span>
+        </div>
+    </div>
+    
+    <div id="painelAcoes">
+        <strong>Copiar Colunas Isoladas:</strong><br><br>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'codigo')">Cód. Glosa</button>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'motivo')">Motivo</button>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'valorGlosa')">Glosa</button>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'valorRecurso')">Recurso</button>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'valorAcatado')">Acatado Padrão</button>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'valorAcatadoDiferenca')">Acatado Dif.</button>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'validacao')">Prova Real</button>
+        <button class="btn-copiar" onclick="copiarColuna(event, 'top5')">Top 5 Itens</button>
+        
+        <div id="mensagemTela"></div>
+    </div>
+
+    <table id="tabelaResultado">
+        <thead>
+            <tr>
+                <th>Cód. Glosa</th>
+                <th>Motivo</th>
+                <th>Vlr. Glosa</th>
+                <th>Vlr. Recurso</th>
+                <th>Acatado Padrão</th>
+                <th>Acatado Dif.</th>
+                <th>Prova Real</th>
+                <th>Top 5 Itens</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<script>
+    document.getElementById('fileInput').addEventListener('change', handleFiles, false);
+
+    let resumoGlobal = {};
+    let arrayOrdenadoParaCopia = []; 
+    let somaGlosaGeral = 0; 
+
+    function handleFiles(e) {
+        let files = e.target.files;
+        if(files.length === 0) return;
+        
+        document.getElementById('status').innerText = "Processando " + files.length + " arquivo(s)...";
+        resumoGlobal = {}; 
+        somaGlosaGeral = 0;
+        document.querySelector('#tabelaResultado tbody').innerHTML = ""; 
+        document.getElementById('mensagemTela').innerText = ""; 
+        
+        let filesProcessed = 0;
+        let ultimaDataModificacao = 0; 
+
+        for (let i = 0; i < files.length; i++) {
+            if (files[i].lastModified > ultimaDataModificacao) {
+                ultimaDataModificacao = files[i].lastModified;
+            }
+
+            let reader = new FileReader();
+            reader.onload = function(e) {
+                let data = new Uint8Array(e.target.result);
+                let workbook = XLSX.read(data, {type: 'array'});
+                let firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                
+                let jsonData = XLSX.utils.sheet_to_json(firstSheet, {header: 1});
+                processarDados(jsonData);
+                
+                filesProcessed++;
+                if (filesProcessed === files.length) {
+                    renderizarTabela();
+                    document.getElementById('status').innerText = "Processamento concluído!";
+                    document.getElementById('painelAcoes').style.display = "block";
+                    document.getElementById('btnReiniciar').style.display = "inline-block";
+                    
+                    document.getElementById('painelTotal').style.display = "block";
+                    document.getElementById('valorTotalGlosaTopo').innerText = "R$ " + somaGlosaGeral.toFixed(2).replace('.', ',');
+
+                    let dataFormatada = new Date(ultimaDataModificacao).toLocaleString('pt-BR');
+                    document.getElementById('painelInfoData').style.display = "block";
+                    document.getElementById('dataAtualizacaoBase').innerText = dataFormatada;
+                }
+            };
+            reader.readAsArrayBuffer(files[i]);
+        }
+    }
+
+    function processarDados(dados) {
+        for (let i = 1; i < dados.length; i++) {
+            let linha = dados[i];
+            if (!linha || linha.length < 54) continue; 
+
+            let item = linha[45] || ""; 
+            let valorAv = parseFloat(linha[47]) || 0; 
+            let valorGlosa = parseFloat(linha[50]) || 0; 
+            let codGlosa = String(linha[53] || "").trim(); 
+            let motivo = linha[54] || ""; 
+            
+            let valorMovimentacao = parseFloat(linha[55]) || 0; 
+            let valorAcatado = parseFloat(linha[56]) || 0;     
+            let justificativa = String(linha[57] || "").toUpperCase(); 
+
+            if (!codGlosa) continue;
+
+            let chave = `${codGlosa} | ${motivo}`;
+
+            if (!resumoGlobal[chave]) {
+                resumoGlobal[chave] = {
+                    codigo: codGlosa,
+                    motivo: motivo,
+                    totalGlosa: 0,
+                    totalRecurso: 0,
+                    totalDiferenca: 0,
+                    totalAcatadoPadrao: 0,
+                    totalAcatadoDiferenca: 0,
+                    itens: {} 
+                };
+            }
+
+            resumoGlobal[chave].totalGlosa += valorGlosa;
+            somaGlosaGeral += valorGlosa; 
+
+            let isDiferenca = justificativa.includes("DIFERENÇA") || 
+                              justificativa.includes("DIFERENCA") || 
+                              justificativa.includes("DEFLATOR");
+
+            if (isDiferenca) {
+                resumoGlobal[chave].totalDiferenca += valorMovimentacao;
+                resumoGlobal[chave].totalAcatadoDiferenca += valorAcatado;
+            } else {
+                resumoGlobal[chave].totalRecurso += valorMovimentacao;
+                resumoGlobal[chave].totalAcatadoPadrao += valorAcatado;
+            }
+
+            if (item) {
+                if (!resumoGlobal[chave].itens[item]) {
+                    resumoGlobal[chave].itens[item] = 0;
+                }
+                resumoGlobal[chave].itens[item] += valorAv;
+            }
+        }
+    }
+
+    function renderizarTabela() {
+        let tbody = document.querySelector('#tabelaResultado tbody');
+        tbody.innerHTML = "";
+        arrayOrdenadoParaCopia = []; 
+
+        for (let chave in resumoGlobal) {
+            let r = resumoGlobal[chave];
+            
+            let arrayItensUnicos = Object.keys(r.itens).map(nomeItem => {
+                return { nome: nomeItem, valor: r.itens[nomeItem] };
+            });
+
+            arrayItensUnicos.sort((a, b) => b.valor - a.valor);
+            let top5 = arrayItensUnicos.slice(0, 5).map(i => i.nome).join(' / ');
+
+            // Soma e Prova Real continuam rodando no background
+            let somaGeral = r.totalRecurso + r.totalDiferenca + r.totalAcatadoPadrao + r.totalAcatadoDiferenca;
+            let provaReal = r.totalGlosa - somaGeral;
+            
+            if (Math.abs(provaReal) < 0.05) provaReal = 0;
+
+            let formatGlosa = r.totalGlosa.toFixed(2).replace('.', ',');
+            let formatRecurso = r.totalRecurso.toFixed(2).replace('.', ',');
+            let formatAcatadoPadrao = r.totalAcatadoPadrao.toFixed(2).replace('.', ',');
+            let formatAcatadoDiferenca = r.totalAcatadoDiferenca.toFixed(2).replace('.', ',');
+            let formatProva = provaReal.toFixed(2).replace('.', ',');
+
+            arrayOrdenadoParaCopia.push({
+                codigo: r.codigo,
+                motivo: r.motivo,
+                valorGlosa: formatGlosa,
+                valorRecurso: formatRecurso,
+                valorAcatado: formatAcatadoPadrao,
+                valorAcatadoDiferenca: formatAcatadoDiferenca,
+                validacao: formatProva,
+                top5: top5
+            });
+
+            let tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${r.codigo}</td>
+                <td>${r.motivo}</td>
+                <td>R$ ${formatGlosa}</td>
+                <td>R$ ${formatRecurso}</td>
+                <td>R$ ${formatAcatadoPadrao}</td>
+                <td>R$ ${formatAcatadoDiferenca}</td>
+                <td class="${provaReal === 0 ? 'sucesso-validacao' : 'erro-validacao'}">R$ ${formatProva}</td>
+                <td>${top5}</td>
+            `;
+            tbody.appendChild(tr);
+        }
+    }
+
+    function copiarColuna(event, chaveColuna) {
+        let textoParaCopiar = arrayOrdenadoParaCopia.map(linha => linha[chaveColuna]).join('\n');
+        let divMensagem = document.getElementById('mensagemTela');
+        divMensagem.innerText = ""; 
+        divMensagem.style.color = "#dc3545"; 
+
+        navigator.clipboard.writeText(textoParaCopiar).then(() => {
+            let btn = event.target;
+            let textoOriginal = btn.innerText;
+            btn.innerText = "✓ Copiado!";
+            btn.style.backgroundColor = "#17a2b8";
+            
+            setTimeout(() => {
+                btn.innerText = textoOriginal;
+                btn.style.backgroundColor = ""; 
+            }, 1500);
+        }).catch(err => {
+            divMensagem.innerText = 'Falha ao copiar. Verifique se o navegador tem permissão. Detalhe: ' + err;
+        });
+    }
+
+    function reiniciar() {
+        resumoGlobal = {};
+        arrayOrdenadoParaCopia = [];
+        somaGlosaGeral = 0;
+        document.querySelector('#tabelaResultado tbody').innerHTML = "";
+        document.getElementById('fileInput').value = "";
+        document.getElementById('status').innerText = "Aguardando arquivos...";
+        document.getElementById('painelAcoes').style.display = "none";
+        document.getElementById('painelTotal').style.display = "none";
+        document.getElementById('painelInfoData').style.display = "none";
+        document.getElementById('btnReiniciar').style.display = "none";
+        document.getElementById('mensagemTela').innerText = "";
+    }
+</script>
+</body>
+</html>
